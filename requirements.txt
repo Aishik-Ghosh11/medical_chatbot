@@ -1,0 +1,15 @@
+flask>=3.0,<4
+python-dotenv>=1.0
+langchain==0.3.27
+langchain-community==0.3.27
+langchain-core>=0.3.27,<0.4
+langchain-huggingface==0.1.2
+langchain-text-splitters>=0.3,<0.4
+sentence-transformers>=2.7
+ctransformers>=0.2.27
+faiss-cpu>=1.7.4
+pypdf>=4.0
+huggingface_hub>=0.23
+streamlit>=1.36
+gunicorn>=21.2
+pytest>=8.0

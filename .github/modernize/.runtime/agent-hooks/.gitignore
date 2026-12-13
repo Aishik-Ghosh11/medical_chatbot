@@ -1,0 +1,10 @@
+@"
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+model/
+*.bin
+*.gguf
+"@ | Set-Content .gitignore

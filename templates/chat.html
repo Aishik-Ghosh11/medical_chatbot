@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MediChat · Medical Assistant</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="2.2" stroke-linecap="round">
+            <path d="M12 4v16M4 12h16"/>
+          </svg>
+        </div>
+        <div>
+          <h1>MediChat</h1>
+          <p>Medical knowledge assistant</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="status" class="status"><span class="dot"></span><span id="status-text">Checking…</span></span>
+        <button id="reset" class="ghost-btn" type="button">New chat</button>
+      </div>
+    </div>
+  </header>
+
+  <main id="scroller">
+    <div id="error-note" class="error-note" hidden></div>
+    <section id="empty" class="empty">
+      <div class="empty-mark" aria-hidden="true">
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#0e7490"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+        </svg>
+      </div>
+      <h2>How can I help you today?</h2>
+      <p>Ask about symptoms, medications or treatments. Answers are grounded in the indexed medical documents only.</p>
+      <div class="chips">
+        <button class="chip" type="button">What are the symptoms of pneumonia?</button>
+        <button class="chip" type="button">Which antibiotics treat a urinary tract infection?</button>
+        <button class="chip" type="button">What are the side effects of metformin?</button>
+      </div>
+    </section>
+    <div id="chat" class="chat" role="log" aria-live="polite"></div>
+  </main>
+
+  <div class="composer-wrap">
+    <form id="composer" class="composer" autocomplete="off">
+      <textarea id="input" rows="1" maxlength="2000"
+                placeholder="Ask about symptoms, medications, treatments…"
+                aria-label="Your medical question"></textarea>
+      <button id="send" class="send-btn" type="submit" aria-label="Send message" disabled>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 2 11 13"/>
+          <path d="M22 2 15 22l-4-9-9-4Z"/>
+        </svg>
+      </button>
+    </form>
+    <p class="hint">Answers come only from the indexed documents. This tool is not a substitute for professional medical advice.</p>
+  </div>
+
+<script>
+(() => {
+  const STORAGE_KEY = "medichat.history";
+
+  const scroller = document.getElementById("scroller");
+  const chat = document.getElementById("chat");
+  const empty = document.getElementById("empty");
+  const errorNote = document.getElementById("error-note");
+  const form = document.getElementById("composer");
+  const input = document.getElementById("input");
+  const sendBtn = document.getElementById("send");
+  const resetBtn = document.getElementById("reset");
+  const statusEl = document.getElementById("status");
+  const statusText = document.getElementById("status-text");
+
+  let ready = false;
+  let busy = false;
+  let history = loadHistory();
+
+  const AVATARS = {
+    user: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>',
+    assistant: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>'
+  };
+
+  function loadHistory() {
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); }
+    catch { return []; }
+  }
+
+  function saveHistory() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(history)); } catch {}
+  }
+
+  function node(tag, className, text) {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function scrollToEnd() {
+    scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  function setEmptyVisible(visible) {
+    empty.hidden = !visible;
+  }
+
+  function renderSources(sources) {
+    const wrap = node("div", "sources");
+    wrap.appendChild(node("div", "sources-title", "Sources"));
+    sources.forEach((source) => {
+      const card = node("div", "source");
+      const head = node("div", "source-head");
+      head.appendChild(node("span", "source-name", source.source || "Unknown document"));
+      const pageLabel = source.page == null ? "page n/a" : `page ${Number(source.page) + 1}`;
+      head.appendChild(node("span", "source-page", pageLabel));
+      card.appendChild(head);
+      if (source.excerpt) card.appendChild(node("p", "source-excerpt", source.excerpt));
+      wrap.appendChild(card);
+    });
+    return wrap;
+  }
+
+  function appendMessage(role, text, sources = [], { save = true } = {}) {
+    setEmptyVisible(false);
+    const row = node("div", `msg ${role}`);
+    const avatar = node("div", `avatar${role === "user" ? " user-avatar" : ""}`);
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.innerHTML = AVATARS[role];
+    const bubble = node("div", "bubble", text);
+    if (sources && sources.length) bubble.appendChild(renderSources(sources));
+    row.appendChild(avatar);
+    row.appendChild(bubble);
+    chat.appendChild(row);
+    if (save) {
+      history.push({ role, content: text, sources: sources || [] });
+      saveHistory();
+    }
+    scrollToEnd();
+    return row;
+  }
+
+  function restoreHistory() {
+    history.forEach((message) =>
+      appendMessage(message.role, message.content, message.sources || [], { save: false })
+    );
+  }
+
+  function setStatus(state, message) {
+    statusEl.classList.remove("ok", "err");
+    if (state === "ok") statusEl.classList.add("ok");
+    if (state === "err") statusEl.classList.add("err");
+    statusText.textContent = message;
+  }
+
+  function showError(message) {
+    errorNote.textContent = message;
+    errorNote.hidden = false;
+  }
+
+  async function checkStatus() {
+    try {
+      const response = await fetch("/api/check-status", { headers: { Accept: "application/json" } });
+      const data = await response.json();
+      if (data.models_loaded) {
+        ready = true;
+        setStatus("ok", "Ready");
+        errorNote.hidden = true;
+      } else {
+        ready = false;
+        setStatus("err", "Unavailable");
+        showError(
+          data.error ||
+            "The model or vector store is not available. Run store_index.py and download_model.py, then reload the page."
+        );
+      }
+    } catch {
+      ready = false;
+      setStatus("err", "Offline");
+      showError("Cannot reach the server. Make sure the Flask app is running.");
+    }
+    sendBtn.disabled = !ready;
+    input.disabled = !ready;
+  }
+
+  function setBusy(value) {
+    busy = value;
+    sendBtn.disabled = !ready || value;
+    input.disabled = !ready;
+  }
+
+  function autoResize() {
+    input.style.height = "auto";
+    input.style.height = `${Math.min(input.scrollHeight, 150)}px`;
+  }
+
+  async function sendMessage(text) {
+    const message = text.trim();
+    if (!message || !ready || busy) return;
+
+    appendMessage("user", message);
+    input.value = "";
+    autoResize();
+    setBusy(true);
+
+    const typingRow = node("div", "msg assistant");
+    const typingAvatar = node("div", "avatar");
+    typingAvatar.setAttribute("aria-hidden", "true");
+    typingAvatar.innerHTML = AVATARS.assistant;
+    const typingBubble = node("div", "bubble");
+    const dots = node("div", "typing");
+    dots.appendChild(node("span"));
+    dots.appendChild(node("span"));
+    dots.appendChild(node("span"));
+    typingBubble.appendChild(dots);
+    typingRow.appendChild(typingAvatar);
+    typingRow.appendChild(typingBubble);
+    chat.appendChild(typingRow);
+    scrollToEnd();
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ message }),
+      });
+      const data = await response.json().catch(() => ({}));
+      typingRow.remove();
+
+      if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+
+      appendMessage("assistant", data.answer || "No answer returned.", data.sources || []);
+    } catch (error) {
+      typingRow.remove();
+      appendMessage("assistant", `Sorry, something went wrong: ${error.message}`);
+    } finally {
+      setBusy(false);
+      input.focus();
+    }
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sendMessage(input.value);
+  });
+
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      sendMessage(input.value);
+    }
+  });
+
+  input.addEventListener("input", autoResize);
+
+  document.querySelectorAll(".chip").forEach((chip) => {
+    chip.addEventListener("click", () => sendMessage(chip.textContent));
+  });
+
+  resetBtn.addEventListener("click", () => {
+    history = [];
+    saveHistory();
+    chat.replaceChildren();
+    errorNote.hidden = true;
+    setEmptyVisible(true);
+    input.focus();
+  });
+
+  restoreHistory();
+  setEmptyVisible(history.length === 0);
+  checkStatus();
+})();
+</script>
+</body>
+</html>
